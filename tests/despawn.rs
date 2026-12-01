@@ -1,4 +1,8 @@
-use bevy::{ecs::entity_disabling::Disabled, prelude::*, state::app::StatesPlugin};
+use bevy::{
+    ecs::{entity_disabling::Disabled, resource::IsResource},
+    prelude::*,
+    state::app::StatesPlugin,
+};
 use bevy_replicon::{
     prelude::*,
     shared::server_entity_map::ServerEntityMap,
@@ -75,6 +79,48 @@ fn resource() {
     assert!(client_app.world().contains_resource::<TestResource>());
 
     server_app.world_mut().remove_resource::<TestResource>();
+
+    server_app.update();
+    server_app.exchange_with_client(&mut client_app);
+    client_app.update();
+
+    assert!(!client_app.world().contains_resource::<TestResource>());
+}
+
+#[test]
+fn resource_entity() {
+    let mut server_app = App::new();
+    let mut client_app = App::new();
+    for app in [&mut server_app, &mut client_app] {
+        app.add_plugins((
+            MinimalPlugins,
+            StatesPlugin,
+            RepliconPlugins.set(ServerPlugin::new(PostUpdate)),
+        ))
+        .replicate_resource::<TestResource>()
+        .finish();
+    }
+
+    server_app.connect_client(&mut client_app);
+
+    server_app.world_mut().insert_resource(TestResource);
+
+    server_app.update();
+    server_app.exchange_with_client(&mut client_app);
+    client_app.update();
+    server_app.exchange_with_client(&mut client_app);
+
+    assert!(client_app.world().contains_resource::<TestResource>());
+
+    let component_id = server_app.world().component_id::<TestResource>().unwrap();
+    let server_entity = server_app
+        .world()
+        .resource_entities()
+        .get(component_id)
+        .unwrap();
+    let mut entity = server_app.world_mut().entity_mut(server_entity);
+    entity.remove::<IsResource>();
+    entity.despawn();
 
     server_app.update();
     server_app.exchange_with_client(&mut client_app);

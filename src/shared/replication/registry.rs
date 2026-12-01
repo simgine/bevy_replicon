@@ -6,7 +6,10 @@ pub mod rule_fns;
 pub(crate) mod serde_fns;
 pub mod test_fns;
 
-use bevy::{ecs::component::ComponentId, prelude::*};
+use bevy::{
+    ecs::{component::ComponentId, resource::IsResource},
+    prelude::*,
+};
 use log::trace;
 use serde::{Deserialize, Serialize};
 
@@ -203,7 +206,11 @@ pub(crate) struct ComponentIndex(usize);
 pub type DespawnFn = fn(&DespawnCtx, EntityWorldMut);
 
 /// Default entity despawn function.
-pub fn despawn(_ctx: &DespawnCtx, entity: EntityWorldMut) {
+///
+/// Removes [`IsResource`] first: despawning a resource entity makes Bevy warn,
+/// and the removal its hook queues fails on the despawned entity.
+pub fn despawn(_ctx: &DespawnCtx, mut entity: EntityWorldMut) {
+    entity.remove::<IsResource>();
     entity.despawn();
 }
 
