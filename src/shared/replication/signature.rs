@@ -341,12 +341,18 @@ fn register_hash(mut world: DeferredWorld, ctx: HookContext) {
 
 fn unregister_hash(mut world: DeferredWorld, ctx: HookContext) {
     // The map will be unavailable while receiving replication because the
-    // resource is temporarily removed from the world, so cleanup is handled
-    // manually in the receive logic.
+    // resource is temporarily removed from the world, so the entity is
+    // recorded and cleaned up in the receive logic.
     if let Some(mut map) = world.get_resource_mut::<SignatureMap>() {
         map.remove(ctx.entity);
+    } else if let Some(mut removals) = world.get_resource_mut::<SignatureRemovals>() {
+        removals.push(ctx.entity);
     }
 }
+
+/// Entities whose [`Signature`] was removed while [`SignatureMap`] was unavailable.
+#[derive(Resource, Default, Deref, DerefMut)]
+pub(crate) struct SignatureRemovals(Vec<Entity>);
 
 /// Stores hashes calculated from the [`Signature`] component and maps them
 /// to their entities in both directions.

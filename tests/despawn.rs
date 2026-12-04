@@ -778,3 +778,164 @@ impl VisibilityFilter for ComponentVisibility {
         component.is_some()
     }
 }
+
+#[test]
+fn unmatched_signature_with_hierarchy() {
+    let mut server_app = App::new();
+    let mut client_app = App::new();
+    for app in [&mut server_app, &mut client_app] {
+        app.add_plugins((
+            MinimalPlugins,
+            StatesPlugin,
+            RepliconPlugins.set(ServerPlugin::new(PostUpdate)),
+        ))
+        .finish();
+    }
+
+    server_app.connect_client(&mut client_app);
+
+    let server_parent = server_app.world_mut().spawn(Replicated).id();
+
+    server_app.update();
+    server_app.exchange_with_client(&mut client_app);
+    client_app.update();
+    server_app.exchange_with_client(&mut client_app);
+
+    let client_parent = *client_app
+        .world()
+        .resource::<ServerEntityMap>()
+        .to_client()
+        .get(&server_parent)
+        .unwrap();
+
+    // A client entity waiting to be matched with a server entity by its signature,
+    // spawned under the replicated parent.
+    let client_child = client_app
+        .world_mut()
+        .spawn((Signature::from(0), ChildOf(client_parent)))
+        .id();
+
+    // The parent's despawn takes the child with it, inside the replication receive.
+    server_app.world_mut().despawn(server_parent);
+
+    server_app.update();
+    server_app.exchange_with_client(&mut client_app);
+    client_app.update();
+    server_app.exchange_with_client(&mut client_app);
+
+    assert!(client_app.world().get_entity(client_child).is_err());
+
+    // A server entity with the same signature must not be matched to the despawned child.
+    server_app
+        .world_mut()
+        .spawn((Replicated, Signature::from(0)));
+
+    server_app.update();
+    server_app.exchange_with_client(&mut client_app);
+    client_app.update();
+
+    let mut remote = client_app.world_mut().query::<&Remote>();
+    assert_eq!(remote.iter(client_app.world()).len(), 1);
+}
+
+#[test]
+fn unmatched_signature_despawned_by_observer() {
+    let mut server_app = App::new();
+    let mut client_app = App::new();
+    for app in [&mut server_app, &mut client_app] {
+        app.add_plugins((
+            MinimalPlugins,
+            StatesPlugin,
+            RepliconPlugins.set(ServerPlugin::new(PostUpdate)),
+        ))
+        .replicate::<TestComponent>()
+        .finish();
+    }
+
+    server_app.connect_client(&mut client_app);
+
+    // Despawned while inserting a replicated component, outside of the despawns.
+    let client_entity = client_app.world_mut().spawn(Signature::from(0)).id();
+    client_app.add_observer(
+        move |_on: On<Insert<TestComponent>>, mut commands: Commands| {
+            commands.entity(client_entity).despawn();
+        },
+    );
+
+    server_app.world_mut().spawn((Replicated, TestComponent));
+
+    server_app.update();
+    server_app.exchange_with_client(&mut client_app);
+    client_app.update();
+    server_app.exchange_with_client(&mut client_app);
+
+    assert!(client_app.world().get_entity(client_entity).is_err());
+
+    server_app
+        .world_mut()
+        .spawn((Replicated, Signature::from(0)));
+
+    server_app.update();
+    server_app.exchange_with_client(&mut client_app);
+    client_app.update();
+
+    let mut remote = client_app.world_mut().query::<&Remote>();
+    assert_eq!(remote.iter(client_app.world()).len(), 2);
+}
+
+#[test]
+fn signature_removal_keeps_mapping() {
+    let mut server_app = App::new();
+    let mut client_app = App::new();
+    for app in [&mut server_app, &mut client_app] {
+        app.add_plugins((
+            MinimalPlugins,
+            StatesPlugin,
+            RepliconPlugins.set(ServerPlugin::new(PostUpdate)),
+        ))
+        .replicate::<TestComponent>()
+        .finish();
+    }
+
+    server_app.connect_client(&mut client_app);
+
+    let client_entity = client_app.world_mut().spawn(Signature::from(0)).id();
+    let server_entity = server_app
+        .world_mut()
+        .spawn((Replicated, Signature::from(0)))
+        .id();
+
+    server_app.update();
+    server_app.exchange_with_client(&mut client_app);
+    client_app.update();
+    server_app.exchange_with_client(&mut client_app);
+
+    // Removed during receive without despawning the entity.
+    client_app.add_observer(
+        |insert: On<Insert<TestComponent>>, mut commands: Commands| {
+            commands.entity(insert.entity).remove::<Signature>();
+        },
+    );
+
+    server_app
+        .world_mut()
+        .entity_mut(server_entity)
+        .insert(TestComponent);
+
+    server_app.update();
+    server_app.exchange_with_client(&mut client_app);
+    client_app.update();
+
+    assert!(
+        !client_app
+            .world()
+            .entity(client_entity)
+            .contains::<Signature>()
+    );
+
+    let entity_map = client_app.world().resource::<ServerEntityMap>();
+    assert_eq!(
+        entity_map.to_client().get(&server_entity),
+        Some(&client_entity)
+    );
+}
