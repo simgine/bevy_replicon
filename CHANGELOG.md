@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.45.10] - 2026-12-05
+
 ### Fixed
 
 - Don't panic on the client when an unmatched entity with `Signature` is despawned during replication, e.g. recursively with its replicated parent or by an observer.
@@ -1283,7 +1285,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Initial release after separation from [Project Harmonia](https://github.com/simgine/project_harmonia).
 
-[unreleased]: https://github.com/simgine/bevy_replicon/compare/v0.45.9..HEAD
+[unreleased]: https://github.com/simgine/bevy_replicon/compare/v0.45.10..HEAD
+[0.45.10]: https://github.com/simgine/bevy_replicon/compare/v0.45.9...v0.45.10
 [0.45.9]: https://github.com/simgine/bevy_replicon/compare/v0.45.8...v0.45.9
 [0.45.8]: https://github.com/simgine/bevy_replicon/compare/v0.45.7...v0.45.8
 [0.45.7]: https://github.com/simgine/bevy_replicon/compare/v0.45.6...v0.45.7
