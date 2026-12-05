@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Don't panic on the client when an unmatched entity with `Signature` is despawned during replication, e.g. recursively with its replicated parent or by an observer.
+
 ## [0.45.9] - 2026-11-24
 
 ### Fixed

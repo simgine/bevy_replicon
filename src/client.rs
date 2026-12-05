@@ -25,7 +25,7 @@ use crate::{
                 ReplicationRegistry,
                 ctx::{BufferedSpawner, DespawnCtx, EntityBuffer, RemoveCtx, WriteCtx},
             },
-            signature::SignatureMap,
+            signature::{SignatureMap, SignatureRemovals},
         },
         server_entity_map::{EntityEntry, ServerEntityMap},
     },
@@ -48,6 +48,7 @@ impl Plugin for ClientPlugin {
             .init_resource::<BufferedUpdates>()
             .init_resource::<BufferedMutations>()
             .init_resource::<ReplicatedDespawns>()
+            .init_resource::<SignatureRemovals>()
             .add_message::<EntityReplicated>()
             .add_message::<MutateTickReceived>()
             .configure_sets(
@@ -319,6 +320,7 @@ fn apply_replication(
     }
 
     apply_buffered_mutations(world, params, buffered_mutations);
+    cleanup_despawns(world, params);
 }
 
 /// Applies the buffered mutate messages whose update has been applied.
@@ -440,12 +442,7 @@ fn apply_update_message(
                     apply_despawn(world, params, message, update.message_tick)
                 })
                 .map_err(|e| format!("unable to apply despawns: {e}"))?;
-                // Update resources that are removed from the world.
-                for client_entity in world.resource_mut::<ReplicatedDespawns>().drain(..) {
-                    params.entity_map.remove_by_client(client_entity);
-                    params.signature_map.remove(client_entity);
-                    params.storage.entities.remove(&client_entity);
-                }
+                cleanup_despawns(world, params);
                 if let Some(stats) = &mut params.stats {
                     stats.despawns += len;
                 }
@@ -584,6 +581,8 @@ fn apply_entity_mapping(
     let server_entity = postcard_utils::entity_from_buf(message)?;
     let hash = u64::from_le_bytes(postcard_utils::from_buf(message)?); // Hash uses fixint encoding.
 
+    // Inserting Remote for the previous mapping can trigger signature removal observers.
+    cleanup_signature_removals(world, &mut params.signature_map);
     let Some(client_entity) = params.signature_map.get(hash) else {
         // Client entity may have been despawned already.
         debug!("skipping unknown hash 0x{hash:016x} for `{server_entity}`");
@@ -595,6 +594,23 @@ fn apply_entity_mapping(
     world.entity_mut(client_entity).insert(Remote);
 
     Ok(())
+}
+
+/// Updates resources that are removed from the world for entities from
+/// [`ReplicatedDespawns`] and [`SignatureRemovals`].
+fn cleanup_despawns(world: &mut World, params: &mut ReceiveParams) {
+    for client_entity in world.resource_mut::<ReplicatedDespawns>().drain(..) {
+        params.entity_map.remove_by_client(client_entity);
+        params.signature_map.remove(client_entity);
+        params.storage.entities.remove(&client_entity);
+    }
+    cleanup_signature_removals(world, &mut params.signature_map);
+}
+
+fn cleanup_signature_removals(world: &mut World, signature_map: &mut SignatureMap) {
+    for client_entity in world.resource_mut::<SignatureRemovals>().drain(..) {
+        signature_map.remove(client_entity);
+    }
 }
 
 /// Deserializes and applies entity despawn from update message.
@@ -1183,7 +1199,7 @@ impl BufferedMutations {
 /// [`ServerEntityMap`] or [`SignatureMap`] are unavailable.
 ///
 /// So despawns are collected into this resource and cleaned up
-/// after applying all despawns.
+/// after applying all despawns and at the end of receive.
 #[derive(Resource, Default, Deref, DerefMut)]
 struct ReplicatedDespawns(Vec<Entity>);
 

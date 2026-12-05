@@ -532,6 +532,173 @@ fn signature_with_hierarchy() {
 }
 
 #[test]
+fn unmatched_signature_with_hierarchy() {
+    let mut server_app = App::new();
+    let mut client_app = App::new();
+    for app in [&mut server_app, &mut client_app] {
+        app.add_plugins((
+            MinimalPlugins,
+            StatesPlugin,
+            RepliconPlugins.set(ServerPlugin::new(PostUpdate)),
+        ))
+        .finish();
+    }
+
+    server_app.connect_client(&mut client_app);
+
+    let server_parent = server_app.world_mut().spawn(Replicated).id();
+
+    server_app.update();
+    server_app.exchange_with_client(&mut client_app);
+    client_app.update();
+    server_app.exchange_with_client(&mut client_app);
+
+    let client_parent = *client_app
+        .world()
+        .resource::<ServerEntityMap>()
+        .to_client()
+        .get(&server_parent)
+        .unwrap();
+
+    // The child is still waiting for a signature match when its parent despawns during receive.
+    let client_child = client_app
+        .world_mut()
+        .spawn((Signature::from(0), ChildOf(client_parent)))
+        .id();
+
+    server_app.world_mut().despawn(server_parent);
+
+    server_app.update();
+    server_app.exchange_with_client(&mut client_app);
+    client_app.update();
+    server_app.exchange_with_client(&mut client_app);
+
+    assert!(
+        client_app.world().get_entity(client_child).is_err(),
+        "despawning the replicated parent should also despawn its unmatched child"
+    );
+
+    server_app
+        .world_mut()
+        .spawn((Replicated, Signature::from(0)));
+
+    server_app.update();
+    server_app.exchange_with_client(&mut client_app);
+    client_app.update();
+
+    let mut remote = client_app.world_mut().query::<&Remote>();
+    assert_eq!(
+        remote.iter(client_app.world()).len(),
+        1,
+        "the server entity should replicate as new instead of matching the despawned child"
+    );
+}
+
+#[test]
+fn signature_removal_keeps_mapping() {
+    let mut server_app = App::new();
+    let mut client_app = App::new();
+    for app in [&mut server_app, &mut client_app] {
+        app.add_plugins((
+            MinimalPlugins,
+            StatesPlugin,
+            RepliconPlugins.set(ServerPlugin::new(PostUpdate)),
+        ))
+        .replicate::<TestComponent>()
+        .finish();
+    }
+
+    server_app.connect_client(&mut client_app);
+
+    let client_entity = client_app.world_mut().spawn(Signature::from(0)).id();
+    let server_entity = server_app
+        .world_mut()
+        .spawn((Replicated, Signature::from(0)))
+        .id();
+
+    server_app.update();
+    server_app.exchange_with_client(&mut client_app);
+    client_app.update();
+    server_app.exchange_with_client(&mut client_app);
+
+    // Remove the signature during receive, after the entity has already been matched.
+    client_app.add_observer(
+        |insert: On<Insert<TestComponent>>, mut commands: Commands| {
+            commands.entity(insert.entity).remove::<Signature>();
+        },
+    );
+
+    server_app
+        .world_mut()
+        .entity_mut(server_entity)
+        .insert(TestComponent);
+
+    server_app.update();
+    server_app.exchange_with_client(&mut client_app);
+    client_app.update();
+
+    assert!(
+        !client_app
+            .world()
+            .entity(client_entity)
+            .contains::<Signature>()
+    );
+
+    let entity_map = client_app.world().resource::<ServerEntityMap>();
+    assert_eq!(
+        entity_map.to_client().get(&server_entity),
+        Some(&client_entity),
+        "removing a signature should preserve the existing entity mapping"
+    );
+}
+
+#[test]
+fn unmatched_signature_removed_while_mapping() {
+    let mut server_app = App::new();
+    let mut client_app = App::new();
+    for app in [&mut server_app, &mut client_app] {
+        app.add_plugins((
+            MinimalPlugins,
+            StatesPlugin,
+            RepliconPlugins.set(ServerPlugin::new(PostUpdate)),
+        ))
+        .finish();
+    }
+
+    server_app.connect_client(&mut client_app);
+
+    let client_entity1 = client_app.world_mut().spawn(Signature::from(1)).id();
+    let client_entity2 = client_app.world_mut().spawn(Signature::from(2)).id();
+    // Whichever mapping runs first invalidates the other one in the same array.
+    client_app.add_observer(move |add: On<Add<Remote>>, mut commands: Commands| {
+        if add.entity == client_entity1 {
+            commands.entity(client_entity2).remove::<Signature>();
+        } else if add.entity == client_entity2 {
+            commands.entity(client_entity1).remove::<Signature>();
+        }
+    });
+
+    server_app.world_mut().spawn_batch([
+        (Replicated, Signature::from(1)),
+        (Replicated, Signature::from(2)),
+    ]);
+
+    server_app.update();
+    server_app.exchange_with_client(&mut client_app);
+    client_app.update();
+
+    let world = client_app.world();
+    assert_ne!(
+        world.entity(client_entity1).contains::<Remote>(),
+        world.entity(client_entity2).contains::<Remote>(),
+        "only the entity that kept its signature should match within the mappings array"
+    );
+
+    let mut remote = client_app.world_mut().query::<&Remote>();
+    assert_eq!(remote.iter(client_app.world()).len(), 2);
+}
+
+#[test]
 fn hidden_entity() {
     let mut server_app = App::new();
     let mut client_app = App::new();
