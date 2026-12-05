@@ -582,7 +582,7 @@ fn apply_entity_mapping(
     let hash = u64::from_le_bytes(postcard_utils::from_buf(message)?); // Hash uses fixint encoding.
 
     // Inserting Remote for the previous mapping can trigger signature removal observers.
-    cleanup_signature_removals(world, &mut params.signature_map);
+    cleanup_signature_removals(world, params.signature_map);
     let Some(client_entity) = params.signature_map.get(hash) else {
         // Client entity may have been despawned already.
         debug!("skipping unknown hash 0x{hash:016x} for `{server_entity}`");
@@ -604,7 +604,7 @@ fn cleanup_despawns(world: &mut World, params: &mut ReceiveParams) {
         params.signature_map.remove(client_entity);
         params.storage.entities.remove(&client_entity);
     }
-    cleanup_signature_removals(world, &mut params.signature_map);
+    cleanup_signature_removals(world, params.signature_map);
 }
 
 fn cleanup_signature_removals(world: &mut World, signature_map: &mut SignatureMap) {
