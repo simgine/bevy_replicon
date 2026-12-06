@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Speedup changes collection by caching entity visibility for each client.
+
 ## [0.45.10] - 2026-12-05
 
 ### Fixed

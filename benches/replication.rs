@@ -22,6 +22,11 @@ const BATCH_ENTITY_COUNT: usize = 500;
 /// Entities visible per client in the dense-mutation visibility benchmarks.
 const VISIBLE_ENTITY_COUNT: usize = 390;
 
+/// Entities visible per client in the sparse-visibility benchmark. Clients get disjoint
+/// blocks, so with 20 clients every entity is visible to exactly one client and most pairs
+/// are hidden.
+const SPARSE_VISIBLE_COUNT: usize = BATCH_ENTITY_COUNT / 20;
+
 /// Already-replicated entities scanned by the idle, sparse, and mixed-archetype benchmarks.
 const WORLD_ENTITY_COUNT: usize = 50_000;
 
@@ -39,6 +44,10 @@ fn replicate(c: &mut Criterion) {
         c.bench_function(
             &format!("mutations_visibility_send/{clients_count}_clients"),
             |b| b.iter_custom(|iter| mutations_send(iter, clients_count, VISIBLE_ENTITY_COUNT)),
+        );
+        c.bench_function(
+            &format!("sparse_visibility_send/{clients_count}_clients"),
+            |b| b.iter_custom(|iter| sparse_visibility_send(iter, clients_count)),
         );
         c.bench_function(&format!("idle_send/{clients_count}_clients"), |b| {
             b.iter_custom(|iter| world_send(iter, clients_count, 0))
@@ -172,6 +181,77 @@ fn mutations_send(iter: u64, clients_count: usize, visible_count: usize) -> Dura
 
             let mut remote = client_app.world_mut().query::<&Remote>();
             assert_eq!(remote.iter(client_app.world()).len(), visible_count);
+        }
+    }
+
+    elapsed
+}
+
+/// Sparse-visibility workload: every entity mutates every tick, but each client sees only
+/// a disjoint block of entities, so most (entity, client) pairs are fully hidden and change
+/// collection has to skip them as cheaply as possible.
+fn sparse_visibility_send(iter: u64, clients_count: usize) -> Duration {
+    let mut server_app = create_app();
+    let bit = server_app
+        .world_mut()
+        .resource_scope(|world, mut filters: Mut<FilterRegistry>| {
+            world.resource_scope(|world, mut registry: Mut<ReplicationRegistry>| {
+                filters.register_scope::<Entity>(world, &mut registry, ScopeLifetime::WhileVisible)
+            })
+        });
+
+    let mut client_apps = Vec::new();
+    for _ in 0..clients_count {
+        client_apps.push(create_app());
+    }
+
+    for client_app in &mut client_apps {
+        server_app.connect_client(client_app);
+    }
+
+    let entities: Vec<Entity> = server_app
+        .world_mut()
+        .spawn_batch(vec![(Replicated, Position::default()); BATCH_ENTITY_COUNT])
+        .collect();
+
+    // Give each client a disjoint block of `SPARSE_VISIBLE_COUNT` entities and hide the rest.
+    for (client_index, client_app) in client_apps.iter().enumerate() {
+        let client = **client_app.world().resource::<TestClientEntity>();
+        let mut visibility = server_app
+            .world_mut()
+            .get_mut::<ClientVisibility>(client)
+            .unwrap();
+        let start = client_index * SPARSE_VISIBLE_COUNT;
+        for offset in SPARSE_VISIBLE_COUNT..BATCH_ENTITY_COUNT {
+            let entity = entities[(start + offset) % BATCH_ENTITY_COUNT];
+            visibility.set(entity, bit, false);
+        }
+    }
+
+    let mut query = server_app.world_mut().query::<&mut Position>();
+
+    server_app.update();
+    for client_app in &mut client_apps {
+        server_app.exchange_with_client(client_app);
+        client_app.update();
+
+        let mut remote = client_app.world_mut().query::<&Remote>();
+        assert_eq!(remote.iter(client_app.world()).len(), SPARSE_VISIBLE_COUNT);
+    }
+
+    let mut elapsed = Duration::ZERO;
+    for _ in 0..iter {
+        for mut component in query.iter_mut(server_app.world_mut()) {
+            component.x += 1.0;
+        }
+
+        let instant = Instant::now();
+        server_app.update();
+        elapsed += instant.elapsed();
+
+        for client_app in &mut client_apps {
+            server_app.exchange_with_client(client_app);
+            client_app.update();
         }
     }
 
