@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.45.11] - 2026-12-06
+
 ### Changed
 
 - Speedup changes collection by caching entity visibility for each client.
@@ -1289,7 +1291,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Initial release after separation from [Project Harmonia](https://github.com/simgine/project_harmonia).
 
-[unreleased]: https://github.com/simgine/bevy_replicon/compare/v0.45.10..HEAD
+[unreleased]: https://github.com/simgine/bevy_replicon/compare/v0.45.11..HEAD
+[0.45.11]: https://github.com/simgine/bevy_replicon/compare/v0.45.10...v0.45.11
 [0.45.10]: https://github.com/simgine/bevy_replicon/compare/v0.45.9...v0.45.10
 [0.45.9]: https://github.com/simgine/bevy_replicon/compare/v0.45.8...v0.45.9
 [0.45.8]: https://github.com/simgine/bevy_replicon/compare/v0.45.7...v0.45.8

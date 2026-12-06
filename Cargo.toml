@@ -1,6 +1,6 @@
 [package]
 name = "bevy_replicon"
-version = "0.45.10"
+version = "0.45.11"
 authors = [
   "Hennadii Chernyshchyk <genaloner@gmail.com>",
   "koe <ukoe@protonmail.com>",
