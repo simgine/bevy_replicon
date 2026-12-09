@@ -1374,11 +1374,13 @@ struct DeferredUpdates {
     removals: EntityHashMap<SmallVec<[FnsId; 4]>>,
 }
 
-/// Marker that enables replication and all events for a client.
+/// Marks a client as authorized to receive replication and any messages or events that depend on it.
 ///
-/// Until authorization happened, the client and server can still exchange network events that are marked as
-/// independent via [`ServerMessageAppExt::make_message_independent`] or [`ServerEventAppExt::make_event_independent`].
-/// **All other events will be ignored**.
+/// Before authorization, the server only sends messages and events marked as independent via
+/// [`ServerMessageAppExt::make_message_independent`] or [`ServerEventAppExt::make_event_independent`].
+/// **All other server messages and events will be ignored**.
+///
+/// This has no effect on client messages and events.
 ///
 /// See also [`ConnectedClient`] and [`RepliconSharedPlugin::auth_method`].
 #[derive(Component, Reflect, Default)]
