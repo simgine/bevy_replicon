@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ReplicationError` message, emitted on the client for each received replication message that couldn't be read or applied.
+
 ## [0.45.11] - 2026-12-06
 
 ### Changed

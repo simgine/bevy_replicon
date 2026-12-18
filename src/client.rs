@@ -51,6 +51,7 @@ impl Plugin for ClientPlugin {
             .init_resource::<SignatureRemovals>()
             .add_message::<EntityReplicated>()
             .add_message::<MutateTickReceived>()
+            .add_message::<ReplicationError>()
             .configure_sets(
                 PreUpdate,
                 (
@@ -154,6 +155,9 @@ pub(super) fn receive_replication(
     let mut replicated = world
         .remove_resource::<Messages<EntityReplicated>>()
         .unwrap();
+    let mut errors = world
+        .remove_resource::<Messages<ReplicationError>>()
+        .unwrap();
 
     let type_registry = world.resource::<AppTypeRegistry>().clone();
     let mut stats = world.remove_resource::<ClientReplicationStats>();
@@ -167,6 +171,7 @@ pub(super) fn receive_replication(
         storage: &mut storage,
         mutate_ticks: &mut mutate_ticks,
         replicated: &mut replicated,
+        errors: &mut errors,
         stats: stats.as_mut(),
         receive_markers: &receive_markers,
         registry: &registry,
@@ -195,6 +200,7 @@ pub(super) fn receive_replication(
     world.insert_resource(receive_markers);
     world.insert_resource(registry);
     world.insert_resource(replicated);
+    world.insert_resource(errors);
 }
 
 // The storage resource may be unavailable while receiving replication.
@@ -288,6 +294,7 @@ fn apply_replication(
             Ok(update) => update,
             Err(e) => {
                 error!("unable to receive update message: {e}");
+                params.errors.write(ReplicationError::Update { tick: None });
                 continue;
             }
         };
@@ -314,6 +321,7 @@ fn apply_replication(
         for message in messages.drain_received(ServerChannel::Mutations) {
             if let Err(e) = buffer_mutate_message(params, buffered_mutations, message, &mut acks) {
                 error!("unable to buffer mutate message: {e}");
+                params.errors.write(ReplicationError::Mutate { tick: None });
             }
         }
         messages.send(ClientChannel::MutationAcks, acks);
@@ -349,6 +357,9 @@ fn apply_buffered_mutations(
                 "unable to apply mutate message for tick `{:?}`: {e}",
                 mutate.message_tick
             );
+            params.errors.write(ReplicationError::Mutate {
+                tick: Some(mutate.message_tick),
+            });
 
             // SAFETY: components in the scratch were pushed using this world.
             unsafe { params.scratch.manual_drop(world.components()) };
@@ -390,6 +401,9 @@ fn try_apply_update(world: &mut World, params: &mut ReceiveParams, update: &mut 
             "unable to apply update message for tick `{:?}`: {e}",
             update.message_tick
         );
+        params.errors.write(ReplicationError::Update {
+            tick: Some(update.message_tick),
+        });
 
         // SAFETY: components in the scratch were pushed using this world.
         unsafe { params.scratch.manual_drop(world.components()) };
@@ -1053,6 +1067,7 @@ struct ReceiveParams<'a> {
     storage: &'a mut ReplicationStorage,
     mutate_ticks: &'a mut ServerMutateTicks,
     replicated: &'a mut Messages<EntityReplicated>,
+    errors: &'a mut Messages<ReplicationError>,
     stats: Option<&'a mut ClientReplicationStats>,
     receive_markers: &'a ReceiveMarkers,
     registry: &'a ReplicationRegistry,
@@ -1229,6 +1244,24 @@ pub(super) struct BufferedMutate {
 
     /// Remaining unparsed message bytes after the buffered metadata.
     message: Bytes,
+}
+
+/// A message that indicates that a received replication message couldn't be read or applied.
+///
+/// The replication message is dropped and the error is logged, so the client's world may no
+/// longer match the server's: for example, a game can disconnect from the server on it.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplicationError {
+    /// An update message.
+    Update {
+        /// Message tick, if it was read before the error.
+        tick: Option<RepliconTick>,
+    },
+    /// A mutate message.
+    Mutate {
+        /// Message tick, if it was read before the error.
+        tick: Option<RepliconTick>,
+    },
 }
 
 /// Replication stats during message processing.
